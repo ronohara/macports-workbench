@@ -1,0 +1,98 @@
+# -*- coding: utf-8; mode: tcl; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- vim:fenc=utf-8:ft=tcl:et:sw=4:ts=4:sts=4
+#
+# Portfile for the Statistician's Workbench, Intel macOS.
+#
+# This is the MacPorts counterpart of homebrew-workbench's
+# Formula/statisticians-workbench.rb, and it is deliberately a sibling rather than a
+# translation of it: a Homebrew formula cannot serve Intel here (D6), and a Portfile
+# has no `service do` block, no `opt/<name>` symlink and no keg-only formula.
+#
+# **What this file pins is a published artifact, not a source tree.** The tarball is
+# built and published by scripts/build-intel-artifact.sh in the workbench-mac
+# repository, and the checksum below is written into it by that script's stage 7 —
+# only once the artifact is confirmed served at its URL with exactly that value.
+#
+# The version and the URL are ONE fact. `${version}` expands in master_sites and in
+# distfiles, so a version bump moves the URL with it. The Homebrew formula cannot do
+# that — it carries the version twice, once in its `version` line and again inside the
+# `url` string — and that is the defect that made a bump publish to a path nothing
+# fetched from. Here there is nothing to keep in step.
+
+PortSystem          1.0
+
+name                workbench
+version             0.12.1-5
+categories          sysutils
+platforms           darwin
+supported_archs     x86_64
+
+# The artifact is assembled on Intel hardware and cannot be cross-built, so there is
+# no arm64 build of this port and no intention of one: the Apple silicon distribution
+# is homebrew-workbench's.
+license             Restricted
+maintainers         sentuny.com:rono
+description         Statistician's Workbench — data preparation for statisticians
+long_description    ${description}. A self-hosted platform for preparing and \
+                    analysing statistical data. This port installs the Intel build \
+                    of the Workbench and its provisioner. The database and services \
+                    are created by workbench-provision after installation, because a \
+                    Portfile cannot run one.
+
+homepage            https://workbench.sentuny.com
+master_sites        https://workbench-mac.sentuny.com/workbench/${version}/x86_64
+distfiles           workbench-${version}-x86_64.tar.gz
+worksrcdir          .
+
+# Written by stage 7 of build-intel-artifact.sh in workbench-mac, from the bytes it
+# published. MacPorts verifies it on every fetch, so a wrong value fails closed rather
+# than installing something unverified.
+checksums           sha256  2ad6853b39e3311bea9319352730e0c881840365bccda547adadcb008c4372ab
+
+# The runtime dependencies. Both are MacPorts ports, measured present on maci:
+# postgresql16 @16.15 and nodejs22 @22.23.4. `nodejs24` has no prebuilt Ventura
+# x86_64 archive, so the major is forced rather than chosen; both satisfy the
+# frontend's `engines.node >= 20.9.0`.
+depends_lib         port:postgresql16 \
+                    port:nodejs22
+
+# Nothing to build: the artifact is prebuilt, and the frontend's Next build has already
+# happened on the machine that produced it.
+use_configure       no
+build {}
+
+destroot {
+    # **The layout is an interface, not a preference.** intel-concierge's
+    # MacPortsInstaller expects `<prefix>/bin/workbench-…` on PATH and everything else
+    # under `<prefix>/libexec/workbench/` — `frontend`, `translations`,
+    # `workbench-services`, `workbench-provision`. Item 3 of the Intel plan records that
+    # path as a contract this destroot has to satisfy; a file placed anywhere else is a
+    # panel that reports an install it cannot find.
+    xinstall -d ${destroot}${prefix}/bin
+    xinstall -d ${destroot}${prefix}/libexec/workbench
+    xinstall -d ${destroot}${prefix}/share/doc/${name}
+
+    foreach binary {workbench-backend workbench-seed sawhorse} {
+        xinstall -m 0755 ${worksrcpath}/bin/${binary} ${destroot}${prefix}/bin/
+    }
+
+    # The four payload members, copied whole. `frontend` and `translations` are
+    # directories; the other two are executable scripts.
+    foreach member {frontend translations workbench-services workbench-provision} {
+        copy ${worksrcpath}/libexec/workbench/${member} \
+             ${destroot}${prefix}/libexec/workbench/
+    }
+    xinstall -m 0755 ${destroot}${prefix}/libexec/workbench/workbench-services
+    xinstall -m 0755 ${destroot}${prefix}/libexec/workbench/workbench-provision
+
+    xinstall -m 0644 ${worksrcpath}/LICENSE-ENDUSER.md \
+        ${destroot}${prefix}/share/doc/${name}/
+}
+
+# **No `startupitem` block yet, and its absence is deliberate.** The Homebrew formula
+# declares one `service do` block whose run is `workbench-services`; MacPorts expresses
+# that as `startupitem.create yes` plus a plist the port ships, loaded with
+# `port load`. That plist is Item 16 of the Intel plan and does not exist yet. A
+# `startupitem.create yes` here without a plist would give `port load` a job it cannot
+# start, so it is added with the plist rather than before it.
+
+livecheck.type      none

@@ -1,2 +1,6 @@
-# portindex writes this as a cache beside PortIndex; it is regenerated on every run.
+# portindex writes these beside the ports tree; both are generated on every run and
+# derive from the Portfile. Committing them makes a second, silent copy of the port's
+# version — measured 2026-11-30: a committed PortIndex still named 0.12.1-5 while the
+# Portfile named 0.12.1-12, seven releases later.
+PortIndex
 PortIndex.quick

@@ -21,7 +21,7 @@
 PortSystem          1.0
 
 name                workbench
-version             0.12.1-5
+version             0.12.1-12
 categories          sysutils
 platforms           darwin
 supported_archs     x86_64
@@ -46,7 +46,7 @@ worksrcdir          .
 # Written by stage 7 of build-intel-artifact.sh in workbench-mac, from the bytes it
 # published. MacPorts verifies it on every fetch, so a wrong value fails closed rather
 # than installing something unverified.
-checksums           sha256  2ad6853b39e3311bea9319352730e0c881840365bccda547adadcb008c4372ab
+checksums           sha256  0022f0e1c84d9d772cbcb43a7f2435262f1b8e2500d2ea92e560fc772e897c50
 
 # The runtime dependencies. Both are MacPorts ports, measured present on maci:
 # postgresql16 @16.15 and nodejs22 @22.23.4. `nodejs24` has no prebuilt Ventura

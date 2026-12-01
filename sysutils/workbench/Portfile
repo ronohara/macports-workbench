@@ -21,7 +21,7 @@
 PortSystem          1.0
 
 name                workbench
-version             0.12.1-12
+version             0.12.1-17
 categories          sysutils
 platforms           darwin
 supported_archs     x86_64
@@ -46,7 +46,7 @@ worksrcdir          .
 # Written by stage 7 of build-intel-artifact.sh in workbench-mac, from the bytes it
 # published. MacPorts verifies it on every fetch, so a wrong value fails closed rather
 # than installing something unverified.
-checksums           sha256  0022f0e1c84d9d772cbcb43a7f2435262f1b8e2500d2ea92e560fc772e897c50
+checksums           sha256  dc9427ae88c8af37bc27f5407acf3c53e839eaadbdadb9482614766feb57a634
 
 # The runtime dependencies. Both are MacPorts ports, measured present on maci:
 # postgresql16 @16.15 and nodejs22 @22.23.4. `nodejs24` has no prebuilt Ventura
@@ -81,11 +81,89 @@ destroot {
         copy ${worksrcpath}/libexec/workbench/${member} \
              ${destroot}${prefix}/libexec/workbench/
     }
-    xinstall -m 0755 ${destroot}${prefix}/libexec/workbench/workbench-services
-    xinstall -m 0755 ${destroot}${prefix}/libexec/workbench/workbench-provision
+
+    # **The two scripts must be executable, and `copy` already made them so.** These were
+    # written as `xinstall -m 0755 <path>` — one path, no destination — which is not a valid
+    # call: `xinstall` copies to a destination and exits with its usage text without one, so
+    # every destroot aborted at this line. Measured on maci2, 2026-12-01: `Error: Failed to
+    # destroot workbench: xinstall usage: …`.
+    #
+    # Stated with `file attributes` rather than deleted, because deletion would leave the
+    # file with an assertion it no longer makes: the artifact happens to arrive with 0755
+    # (`chmod 755` before tarring), and this line keeps that true if it ever stops being so.
+    # The form is the MacPorts tree's own — e.g. devel/restbed's Portfile uses exactly this
+    # idiom on a destroot path.
+    file attributes ${destroot}${prefix}/libexec/workbench/workbench-services  -permissions 0755
+    file attributes ${destroot}${prefix}/libexec/workbench/workbench-provision -permissions 0755
 
     xinstall -m 0644 ${worksrcpath}/LICENSE-ENDUSER.md \
         ${destroot}${prefix}/share/doc/${name}/
+}
+
+# ── The service account, and the state directory it owns (D8) ───────────────
+# **PostgreSQL refuses to create or control a cluster as root.** Measured 2026-12-01:
+# `initdb: error: cannot be run as root` and `pg_ctl: cannot be run as root`. So the
+# cluster cannot belong to root, and this port is the only thing in the flow that has
+# privilege at a moment when the account can be made.
+#
+# `post-activate` runs as root during `port activate`, once the destroot exists. root's
+# whole part of D8 is here: create the account, create the state directory, hand it over.
+# Everything from `initdb` onward runs as `_workbench` through the panel's `sudo -u`, and
+# the services run as it too (Item 11's plist sets `UserName`).
+#
+# Idempotent, because an upgrade re-activates: an existing account is left alone, and the
+# `chown` is a no-op on a directory that is already correct.
+#
+# The account has no shell and no home — it never logs in, it only owns files and runs
+# processes. 380 is used only when it is free; an existing account by that uid is honoured
+# by picking the next free one, because a fixed uid colliding with a real user would hand
+# that user the database.
+post-activate {
+    # **`existsuser` returns a uid, not a boolean — and `-1` is TRUTHY in Tcl.** Measured on
+    # maci2, 2026-12-01:
+    #
+    #     existsuser root         →  0      (uid 0)
+    #     existsuser rono         →  501
+    #     existsuser nobody       →  -2     (its real uid)
+    #     existsuser nosuchuser   →  -1     (the absent/error code)
+    #
+    # So `if {![existsuser _workbench]}` is FALSE when the account is absent, because
+    # `!-1` is 0 — the creation block was skipped on every fresh machine, and `xinstall -o
+    # _workbench` then aborted the activation with `Unknown user _workbench`. That is the
+    # error a press reported on maci2 after installing cleanly and passing the destroot.
+    # The test is `< 0`, which is also correct for uid 0: `!0` is 1, so the old form would
+    # have tried to create a duplicate account for any user whose uid was 0.
+    #
+    # The collision check had the same class of mistake: `existsuser $uid` looks up a NAME,
+    # so "380" was looked up as a user called 380 and never found, and the loop never ran.
+    # A uid collision is checked against the uid list instead.
+    if {[existsuser _workbench] < 0} {
+        set taken {}
+        catch { set taken [exec /usr/bin/dscl . -list /Users UniqueID] }
+        set uid 380
+        while {[lsearch -exact $taken $uid] >= 0} {
+            incr uid
+        }
+        system "/usr/bin/dscl . -create /Users/_workbench"
+        system "/usr/bin/dscl . -create /Users/_workbench RealName 'Workbench service'"
+        system "/usr/bin/dscl . -create /Users/_workbench UserShell /usr/bin/false"
+        system "/usr/bin/dscl . -create /Users/_workbench UniqueID $uid"
+        system "/usr/bin/dscl . -create /Users/_workbench PrimaryGroupID 20"
+        system "/usr/bin/dscl . -create /Users/_workbench NFSHomeDirectory /var/empty"
+        # **Flush the lookup cache before anything resolves the name.** The very next statement
+        # in this block is `xinstall -o _workbench`, which resolves through getpwnam; a record
+        # written by `dscl` is not guaranteed to be visible to that lookup immediately. The
+        # flush is one command and turns an intermittent "Unknown user" into a certainty —
+        # which matters because the failure it prevents is the one this block exists to stop.
+        system "/usr/bin/dscacheutil -flushcache"
+        ui_msg "workbench: created the _workbench service account (uid $uid)"
+    }
+
+    # The state directory holds the private cluster, its socket, the env file and the
+    # licence. Created here so provisioning finds it already owned correctly; if the
+    # cluster already exists this chown leaves every file where it is and only fixes
+    # ownership, which is what an upgrade from a root-owned attempt needs.
+    xinstall -d -m 0755 -o _workbench -g staff ${prefix}/var/workbench
 }
 
 # **No `startupitem` block yet, and its absence is deliberate.** The Homebrew formula
